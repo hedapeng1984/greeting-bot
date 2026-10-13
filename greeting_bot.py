@@ -11,8 +11,8 @@ MINIMAX_API_KEY = os.environ.get("MINIMAX_API_KEY")
 MINIMAX_BASE_URL = os.environ.get("MINIMAX_BASE_URL", "https://api.minimax.chat/v1")
 SERVERCHAN_KEY = os.environ.get("SERVERCHAN_KEY")
 
-# dapeng 的人生目标（每天金句后附带，固定不变）
-LIFE_GOAL = "吸收有用的知识，输出有用的产品，拿到有价值的结果."
+# dapeng 的人生目标（每天金句后附带，固定锚，不变）
+LIFE_GOAL = "何练习—— 吸收有用的知识，输出有用的产品，拿到有价值的结果."
 
 
 def log_message(msg):
@@ -136,7 +136,7 @@ def main():
         log_message("❌ 无法生成问候语，任务终止")
         return
 
-    payload = f"{greeting}\n\n—— {LIFE_GOAL}"
+    payload = f"{greeting}\n\n{LIFE_GOAL}"
     success = send_to_wechat(payload)
 
     if success:
