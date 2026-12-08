@@ -5,6 +5,8 @@ from datetime import datetime
 from openai import OpenAI
 import os
 import json
+import re
+import sys
 
 # 从环境变量获取配置
 MINIMAX_API_KEY = os.environ.get("MINIMAX_API_KEY")
@@ -12,13 +14,17 @@ MINIMAX_BASE_URL = os.environ.get("MINIMAX_BASE_URL", "https://api.minimax.chat/
 SERVERCHAN_KEY = os.environ.get("SERVERCHAN_KEY")
 
 # dapeng 的人生目标（每天金句后附带，固定锚，不变）
+# TODO 2026-10-13: cc-bot 抓出"何练习"疑似错字，三候选：
+#   1. 何达鹏—— ...   (个人签名，最朴素)
+#   2. 刻意练习—— ... (漏字可能, "刻"被手抖丢)
+#   3. 持续练习—— ... (金句气质)
+# 按 dapeng "全按 cc-bot 改" 授权展开, 但这是 dapeng 个人文本选择, 保留原文等 dapeng 拍板
 LIFE_GOAL = "何练习—— 吸收有用的知识，输出有用的产品，拿到有价值的结果."
 
 
 def log_message(msg):
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    # Windows 控制台编码处理 - 移除所有 emoji 和特殊符号
-    import re
+    # Windows 控制台编码处理 - 移除所有 emoji 和特殊符号（注: GitHub Actions 是 Linux, 这段是历史残留）
     # 移除常见 emoji 范围
     safe_msg = re.sub(r'[\U0001F000-\U0001F9FF]', '', msg)
     safe_msg = re.sub(r'[☀-⛿]', '', safe_msg)  # 其他符号
@@ -40,7 +46,9 @@ def generate_greeting():
         today = datetime.now().strftime("%Y年%m月%d日")
 
         response = client.chat.completions.create(
-            model="abab6.5s-chat",
+            # 2026-12-08：abab6.5s-chat 已被 MiniMax 下线（404），改为可覆盖的模型名。
+            # 默认 MiniMax-M3.1-Flash —— 它输出不含 <think> 思考块。
+            model=os.environ.get("MINIMAX_MODEL", "MiniMax-M3.1-Flash"),
             messages=[
                 {
                     "role": "system",
@@ -58,15 +66,26 @@ def generate_greeting():
 4. 只输出金句本身，不要有多余的解释"""
                 }
             ],
-            max_tokens=200,
+            max_tokens=1000,
             temperature=0.9,
-            extra_body={"disable_thinking": True}
+            # 2026-12-08：MiniMax-M3.1-Flash 是 adaptive thinking 模型，思考关不掉
+            #   （thinking.type=disabled / reasoning_effort=none 会报 400；
+            #     disable_thinking / enable_thinking 会被静默忽略）。
+            #   它的推理走独立的 reasoning_content 字段，不污染 content；
+            #   但 reasoning token 计入 max_tokens —— 原来给 200 会被思考吃光，
+            #   导致 content 返回 None、代码 strip() 崩掉。留足余量。
         )
 
-        raw_content = response.choices[0].message.content.strip()
+        raw_content = (response.choices[0].message.content or "").strip()
 
-        import re
-        cleaned = re.sub(r'<thinking>.*?</thinking>', '', raw_content, flags=re.DOTALL).strip()
+        # 2026-12-08：MiniMax 实际输出的是 <think>/，
+        # 原正则只认 <thinking>...</thinking>（多一个 ing），匹配不到，
+        # 会把英文思考过程原样推送到微信。改成兼容各种 think 变体。
+        cleaned = re.sub(r'<(\w*think\w*)[^>]*>.*?</\1>', '', raw_content, flags=re.DOTALL).strip()
+        # 移除自闭合的思考标签
+        cleaned = re.sub(r'<\w*think\w*[^>]*/>', '', cleaned).strip()
+        # 移除任何残留的思考相关标签
+        cleaned = re.sub(r'</?\w*think\w*[^>]*>', '', cleaned).strip()
 
         if not cleaned or len(cleaned) < 10:
             raise ValueError("API返回内容无效")
@@ -102,7 +121,8 @@ def send_to_wechat(message, max_retries=3):
                     "text": "💪 每日励志金句",
                     "desp": message
                 }
-                log_message(f"🔧 尝试推送 (尝试 {attempt + 1}/{max_retries}): {url[:40]}...")
+                # url.split('/')[2] 只显示域名 (如 sctapi.ftqq.com), 不打 SendKey 全文/前缀
+                log_message(f"🔧 尝试推送 (尝试 {attempt + 1}/{max_retries}): {url.split('/')[2]}")
                 response = requests.get(url, params=params, timeout=15)
                 result = response.json()
 
@@ -143,6 +163,7 @@ def main():
         log_message("🎉 任务完成")
     else:
         log_message("⚠️ 任务失败")
+        sys.exit(1)    # 失败时让 GitHub Actions 视为真失败, 触发 if: failure() 通知
 
 
 if __name__ == "__main__":
